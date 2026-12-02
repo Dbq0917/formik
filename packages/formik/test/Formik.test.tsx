@@ -1547,4 +1547,95 @@ describe('<Formik>', () => {
 
     expect(InitialValuesWithNestedObject.content.items[0].cards[0].desc).toEqual('Initial Desc');
   });
+
+  describe('enableReinitialize', () => {
+    it('should preserve user input and add defaults for new keys', () => {
+      let formik: FormikProps<any>;
+      const initialValues = {
+        name: 'jared',
+        age: 30,
+      };
+      const renderForm = (values: any) => (
+        <Formik enableReinitialize initialValues={values} onSubmit={noop}>
+          {formikProps => {
+            formik = formikProps;
+            return <Form {...formikProps} />;
+          }}
+        </Formik>
+      );
+      const { rerender, getByTestId } = render(renderForm(initialValues));
+
+      fireEvent.change(getByTestId('name-input'), {
+        persist: noop,
+        target: {
+          name: 'name',
+          value: 'ian',
+        },
+      });
+
+      rerender(
+        renderForm({
+          ...initialValues,
+          required: 'default',
+        })
+      );
+
+      expect(formik!.values).toEqual({
+        name: 'ian',
+        age: 30,
+        required: 'default',
+      });
+      expect(Object.getPrototypeOf(formik!.values)).toBe(Object.prototype);
+    });
+
+    it('should remove old keys from values, touched, and errors', () => {
+      let formik: FormikProps<any>;
+      const initialValues = {
+        name: 'jared',
+        age: 30,
+        legacy: 'old',
+      };
+      const renderForm = (values: any) => (
+        <Formik enableReinitialize initialValues={values} onSubmit={noop}>
+          {formikProps => {
+            formik = formikProps;
+            return <Form {...formikProps} />;
+          }}
+        </Formik>
+      );
+      const { rerender } = render(renderForm(initialValues));
+
+      act(() => {
+        formik!.setFieldValue('name', 'ian', false);
+        formik!.setFieldTouched('name', true, false);
+        formik!.setFieldError('name', 'Name is invalid');
+        formik!.setFieldTouched('age', true, false);
+        formik!.setFieldError('age', 'Age is invalid');
+        formik!.setFieldTouched('legacy', true, false);
+        formik!.setFieldError('legacy', 'Legacy is invalid');
+        formik!.setSubmitting(true);
+        formik!.setStatus('saving');
+      });
+
+      rerender(
+        renderForm({
+          name: 'jared',
+          nickname: 'guest',
+        })
+      );
+
+      expect(formik!.values).toEqual({
+        name: 'ian',
+        nickname: 'guest',
+      });
+      expect(formik!.touched).toEqual({
+        name: true,
+      });
+      expect(formik!.errors).toEqual({
+        name: 'Name is invalid',
+      });
+      expect(formik!.isSubmitting).toBe(true);
+      expect(formik!.status).toBe('saving');
+    });
+  });
 });

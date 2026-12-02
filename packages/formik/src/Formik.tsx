@@ -119,6 +119,127 @@ function formikReducer<Values>(
   }
 }
 
+const hasOwn = (obj: any, key: string) =>
+  Object.prototype.hasOwnProperty.call(obj, key);
+
+function mergeInitialValueArrays(
+  previousValues: any[],
+  nextValues: any[],
+  currentValues: any[]
+) {
+  const mergedValues: any[] = [];
+
+  for (let i = 0; i < nextValues.length; i++) {
+    if (i >= previousValues.length) {
+      mergedValues[i] = cloneDeep(nextValues[i]);
+      continue;
+    }
+
+    mergedValues[i] = mergeInitialValue(
+      previousValues[i],
+      nextValues[i],
+      currentValues[i],
+      i in currentValues
+    );
+  }
+
+  return mergedValues;
+}
+
+function mergeInitialValue(
+  previousValue: any,
+  nextValue: any,
+  currentValue: any,
+  hasCurrentValue: boolean
+) {
+  if (!hasCurrentValue) {
+    return cloneDeep(nextValue);
+  }
+
+  if (
+    isPlainObject(previousValue) &&
+    isPlainObject(nextValue) &&
+    isPlainObject(currentValue)
+  ) {
+    return mergeInitialValues(previousValue, nextValue, currentValue);
+  }
+
+  if (
+    Array.isArray(previousValue) &&
+    Array.isArray(nextValue) &&
+    Array.isArray(currentValue)
+  ) {
+    return mergeInitialValueArrays(previousValue, nextValue, currentValue);
+  }
+
+  return isEqual(previousValue, currentValue)
+    ? cloneDeep(nextValue)
+    : cloneDeep(currentValue);
+}
+
+function mergeInitialValues(
+  previousInitialValues: any,
+  nextInitialValues: any,
+  currentValues: any
+) {
+  const mergedValues: any = {};
+
+  if (!isPlainObject(nextInitialValues)) {
+    return cloneDeep(nextInitialValues);
+  }
+
+  Object.keys(nextInitialValues).forEach(key => {
+    const hasPreviousValue =
+      isPlainObject(previousInitialValues) &&
+      hasOwn(previousInitialValues, key);
+
+    if (!hasPreviousValue) {
+      mergedValues[key] = cloneDeep(nextInitialValues[key]);
+      return;
+    }
+
+    mergedValues[key] = mergeInitialValue(
+      previousInitialValues[key],
+      nextInitialValues[key],
+      isPlainObject(currentValues) ? currentValues[key] : undefined,
+      isPlainObject(currentValues) && hasOwn(currentValues, key)
+    );
+  });
+
+  return mergedValues;
+}
+
+function pruneInitialValueState(state: any, nextInitialValues: any): any {
+  if (Array.isArray(state) && Array.isArray(nextInitialValues)) {
+    const prunedState: any[] = [];
+
+    for (let i = 0; i < nextInitialValues.length; i++) {
+      if (i in state) {
+        prunedState[i] = pruneInitialValueState(state[i], nextInitialValues[i]);
+      }
+    }
+
+    return prunedState;
+  }
+
+  if (isPlainObject(state) && isPlainObject(nextInitialValues)) {
+    const prunedState: any = {};
+
+    Object.keys(state).forEach(key => {
+      if (hasOwn(nextInitialValues, key)) {
+        prunedState[key] = pruneInitialValueState(
+          state[key],
+          nextInitialValues[key]
+        );
+      }
+    });
+
+    return prunedState;
+  }
+
+  return state;
+}
+
 // Initial empty states // objects
 const emptyErrors: FormikErrors<unknown> = {};
 const emptyTouched: FormikTouched<unknown> = {};
@@ -427,17 +548,39 @@ export function useFormik<Values extends FormikValues = FormikValues>({
       !isEqual(initialValues.current, props.initialValues)
     ) {
       if (enableReinitialize) {
-        initialValues.current = props.initialValues;
-        resetForm();
+        const previousInitialValues = initialValues.current;
+        const nextInitialValues = props.initialValues;
+        const mergedValues = mergeInitialValues(
+          previousInitialValues,
+          nextInitialValues,
+          state.values
+        );
+
+        initialValues.current = nextInitialValues;
+        dispatch({
+          type: 'SET_FORMIK_STATE',
+          payload: previousState => ({
+            ...previousState,
+            values: mergedValues,
+            touched: pruneInitialValueState(
+              previousState.touched,
+              nextInitialValues
+            ),
+            errors: pruneInitialValueState(
+              previousState.errors,
+              nextInitialValues
+            ),
+          }),
+        });
+
         if (validateOnMount) {
-          validateFormWithHighPriority(initialValues.current);
+          validateFormWithHighPriority(mergedValues);
         }
       }
     }
   }, [
     enableReinitialize,
     props.initialValues,
-    resetForm,
     validateOnMount,
     validateFormWithHighPriority,
   ]);

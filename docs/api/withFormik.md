@@ -81,8 +81,10 @@ class components (e.g. `class XXXXX extends React.Component {..}`).
 
 ### `enableReinitialize?: boolean`
 
-Default is `false`. Control whether Formik should reset the form if the wrapped
-component props change (using deep equality).
+Default is `false`. Control whether Formik should merge changes to the wrapped
+component props into the current form state (using deep equality). New keys are
+initialized from the new props, removed keys are dropped from `values`,
+`touched`, and `errors`, and user-edited values are preserved.
 
 ### `handleSubmit: (values: Values, formikBag: FormikBag) => void | Promise<any>`
 

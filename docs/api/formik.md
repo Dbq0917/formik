@@ -334,8 +334,10 @@ don’t use both in the same `<Formik>`.
 
 ### `enableReinitialize?: boolean`
 
-Default is `false`. Control whether Formik should reset the form if
-`initialValues` changes (using deep equality).
+Default is `false`. Control whether Formik should merge changes to
+`initialValues` into the current form state (using deep equality). New keys are
+initialized from the new `initialValues`, removed keys are dropped from
+`values`, `touched`, and `errors`, and user-edited values are preserved.
 
 ### `isInitialValid?: boolean`
 
