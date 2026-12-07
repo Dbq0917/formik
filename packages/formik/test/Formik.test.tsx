@@ -1547,4 +1547,129 @@ describe('<Formik>', () => {
 
     expect(InitialValuesWithNestedObject.content.items[0].cards[0].desc).toEqual('Initial Desc');
   });
+
+  describe('submit transaction', () => {
+    it('settles a rejected validation run and clears the submitting switch', async () => {
+      const error = new Error('validation interrupted');
+      const validate = jest.fn().mockRejectedValue(error);
+      const onSubmit = jest.fn();
+      const { getProps } = renderFormik({ validate, onSubmit });
+
+      await act(async () => {
+        await expect(getProps().submitForm()).rejects.toBe(error);
+      });
+
+      expect(validate).toHaveBeenCalledTimes(1);
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(getProps().submitCount).toBe(1);
+      expect(getProps().isSubmitting).toBe(false);
+      expect(getProps().isValidating).toBe(false);
+      expect(getProps().touched).toEqual({ name: true, age: true });
+    });
+
+    it('settles a synchronous validation setup interruption', async () => {
+      const error = new Error('schema factory interrupted');
+      const validationSchema = () => {
+        throw error;
+      };
+      const onSubmit = jest.fn();
+      const { getProps } = renderFormik({ validationSchema, onSubmit });
+
+      await act(async () => {
+        await expect(getProps().submitForm()).rejects.toBe(error);
+      });
+
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(getProps().submitCount).toBe(1);
+      expect(getProps().isSubmitting).toBe(false);
+      expect(getProps().isValidating).toBe(false);
+    });
+
+    it('clears the submitting switch when onSubmit throws synchronously', async () => {
+      const error = new Error('sync submit failed');
+      const onSubmit = jest.fn(() => {
+        throw error;
+      });
+      const { getProps } = renderFormik({ onSubmit });
+
+      await act(async () => {
+        await expect(getProps().submitForm()).rejects.toBe(error);
+      });
+
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+      expect(getProps().submitCount).toBe(1);
+      expect(getProps().isSubmitting).toBe(false);
+      expect(getProps().isValidating).toBe(false);
+    });
+
+    it('keeps one failure ledger for a rejected promise submit', async () => {
+      const error = { code: 'SUBMIT_FAILED' };
+      const onSubmit = jest.fn().mockRejectedValue(error);
+      const { getProps } = renderFormik({ onSubmit });
+
+      await act(async () => {
+        await expect(getProps().submitForm()).rejects.toBe(error);
+      });
+
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+      expect(onSubmit.mock.calls[0][0]).toEqual(InitialValues);
+      expect(onSubmit.mock.calls[0][1]).toEqual(
+        expect.objectContaining({
+          setSubmitting: expect.any(Function),
+          submitForm: expect.any(Function),
+        })
+      );
+      expect(getProps().submitCount).toBe(1);
+      expect(getProps().isSubmitting).toBe(false);
+    });
+
+    it('returns the onSubmit result after the successful ledger settles', async () => {
+      const result = { id: 42 };
+      const onSubmit = jest.fn().mockResolvedValue(result);
+      const { getProps } = renderFormik({ onSubmit });
+
+      let returnedResult: unknown;
+      await act(async () => {
+        returnedResult = await getProps().submitForm();
+      });
+
+      expect(returnedResult).toBe(result);
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+      expect(getProps().submitCount).toBe(1);
+      expect(getProps().isSubmitting).toBe(false);
+      expect(getProps().isValidating).toBe(false);
+    });
+
+    it('preserves the synchronous undefined onSubmit handoff contract', async () => {
+      const onSubmit = jest.fn();
+      const { getProps } = renderFormik({ onSubmit });
+
+      await act(async () => {
+        await getProps().submitForm();
+      });
+
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+      expect(getProps().submitCount).toBe(1);
+      expect(getProps().isSubmitting).toBe(true);
+      expect(getProps().isValidating).toBe(false);
+    });
+
+    it('resets event-driven submission after a synchronous onSubmit failure', async () => {
+      const error = new Error('event submit failed');
+      const onSubmit = jest.fn(() => {
+        throw error;
+      });
+      const { getByTestId, getProps } = renderFormik({ onSubmit });
+
+      fireEvent.submit(getByTestId('form'));
+      expect(getProps().isSubmitting).toBe(true);
+
+      await waitFor(() => {
+        expect(getProps().isSubmitting).toBe(false);
+      });
+
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+      expect(getProps().submitCount).toBe(1);
+    });
+  });
 });

@@ -105,10 +105,6 @@ function formikReducer<Values>(
         submitCount: state.submitCount + 1,
       };
     case 'SUBMIT_FAILURE':
-      return {
-        ...state,
-        isSubmitting: false,
-      };
     case 'SUBMIT_SUCCESS':
       return {
         ...state,
@@ -122,6 +118,13 @@ function formikReducer<Values>(
 // Initial empty states // objects
 const emptyErrors: FormikErrors<unknown> = {};
 const emptyTouched: FormikTouched<unknown> = {};
+
+function resolveShouldValidate(
+  shouldValidate: boolean | undefined,
+  validateByDefault: boolean
+): boolean {
+  return shouldValidate === undefined ? validateByDefault : shouldValidate;
+}
 
 // This is an object that contains a map of all registered fields
 // and their validate functions
@@ -334,13 +337,32 @@ export function useFormik<Values extends FormikValues = FormikValues>({
   const validateFormWithHighPriority = useEventCallback(
     (values: Values = state.values) => {
       dispatch({ type: 'SET_ISVALIDATING', payload: true });
-      return runAllValidations(values).then(combinedErrors => {
+      let validationPromise: Promise<FormikErrors<Values>>;
+
+      try {
+        validationPromise = runAllValidations(values);
+      } catch (error) {
         if (!!isMounted.current) {
           dispatch({ type: 'SET_ISVALIDATING', payload: false });
-          dispatch({ type: 'SET_ERRORS', payload: combinedErrors });
         }
-        return combinedErrors;
-      });
+        return Promise.reject(error);
+      }
+
+      return validationPromise.then(
+        combinedErrors => {
+          if (!!isMounted.current) {
+            dispatch({ type: 'SET_ISVALIDATING', payload: false });
+            dispatch({ type: 'SET_ERRORS', payload: combinedErrors });
+          }
+          return combinedErrors;
+        },
+        error => {
+          if (!!isMounted.current) {
+            dispatch({ type: 'SET_ISVALIDATING', payload: false });
+          }
+          throw error;
+        }
+      );
     }
   );
 
@@ -546,8 +568,10 @@ export function useFormik<Values extends FormikValues = FormikValues>({
   const setTouched = useEventCallback(
     (touched: FormikTouched<Values>, shouldValidate?: boolean) => {
       dispatch({ type: 'SET_TOUCHED', payload: touched });
-      const willValidate =
-        shouldValidate === undefined ? validateOnBlur : shouldValidate;
+      const willValidate = resolveShouldValidate(
+        shouldValidate,
+        validateOnBlur
+      );
       return willValidate
         ? validateFormWithHighPriority(state.values)
         : Promise.resolve();
@@ -563,8 +587,10 @@ export function useFormik<Values extends FormikValues = FormikValues>({
       const resolvedValues = isFunction(values) ? values(state.values) : values;
 
       dispatch({ type: 'SET_VALUES', payload: resolvedValues });
-      const willValidate =
-        shouldValidate === undefined ? validateOnChange : shouldValidate;
+      const willValidate = resolveShouldValidate(
+        shouldValidate,
+        validateOnChange
+      );
       return willValidate
         ? validateFormWithHighPriority(resolvedValues)
         : Promise.resolve();
@@ -592,8 +618,10 @@ export function useFormik<Values extends FormikValues = FormikValues>({
           value: resolvedValue,
         },
       });
-      const willValidate =
-        shouldValidate === undefined ? validateOnChange : shouldValidate;
+      const willValidate = resolveShouldValidate(
+        shouldValidate,
+        validateOnChange
+      );
       return willValidate
         ? validateFormWithHighPriority(setIn(state.values, field, resolvedValue))
         : Promise.resolve();
@@ -677,8 +705,10 @@ export function useFormik<Values extends FormikValues = FormikValues>({
           value: touched,
         },
       });
-      const willValidate =
-        shouldValidate === undefined ? validateOnBlur : shouldValidate;
+      const willValidate = resolveShouldValidate(
+        shouldValidate,
+        validateOnBlur
+      );
       return willValidate
         ? validateFormWithHighPriority(state.values)
         : Promise.resolve();
@@ -740,6 +770,19 @@ export function useFormik<Values extends FormikValues = FormikValues>({
   }, []);
 
   const submitForm = useEventCallback(() => {
+    let hasSettled = false;
+
+    const settleSubmission = (outcome: 'success' | 'failure') => {
+      if (hasSettled || !isMounted.current) {
+        return;
+      }
+
+      hasSettled = true;
+      dispatch({
+        type: outcome === 'success' ? 'SUBMIT_SUCCESS' : 'SUBMIT_FAILURE',
+      });
+    };
+
     dispatch({ type: 'SUBMIT_ATTEMPT' });
     return validateFormWithHighPriority().then(
       (combinedErrors: FormikErrors<Values>) => {
@@ -773,33 +816,34 @@ export function useFormik<Values extends FormikValues = FormikValues>({
               return;
             }
           } catch (error) {
+            settleSubmission('failure');
             throw error;
           }
 
           return Promise.resolve(promiseOrUndefined)
             .then(result => {
-              if (!!isMounted.current) {
-                dispatch({ type: 'SUBMIT_SUCCESS' });
-              }
+              settleSubmission('success');
               return result;
             })
             .catch(_errors => {
-              if (!!isMounted.current) {
-                dispatch({ type: 'SUBMIT_FAILURE' });
-                // This is a legit error rejected by the onSubmit fn
-                // so we don't want to break the promise chain
-                throw _errors;
-              }
+              settleSubmission('failure');
+              // This is a legit error rejected by the onSubmit fn
+              // so we don't want to break the promise chain
+              throw _errors;
             });
-        } else if (!!isMounted.current) {
+        }
+
+        settleSubmission('failure');
+        if (isInstanceOfError && isMounted.current) {
           // ^^^ Make sure Formik is still mounted before updating state
-          dispatch({ type: 'SUBMIT_FAILURE' });
           // throw combinedErrors;
-          if (isInstanceOfError) {
-            throw combinedErrors;
-          }
+          throw combinedErrors;
         }
         return;
+      },
+      error => {
+        settleSubmission('failure');
+        throw error;
       }
     );
   });
